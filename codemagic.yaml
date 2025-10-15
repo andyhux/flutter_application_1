@@ -2,30 +2,28 @@ workflows:
   ios_simulator_build:
     name: Build iOS Simulator app (and optionally upload to Appetize)
     max_build_duration: 60
-    environment:
-      flutter: stable
-      # Optional: set APPETIZE_API_TOKEN as an Environment Variable in the
-      # Codemagic UI (Settings -> Environment variables) if you want to
-      # upload the built app to Appetize.io during the workflow.
-    scripts:
-      - name: Checkout
-        script: echo "Using checked-out repo"
+    workflows:
+      ios_simulator_build:
+        name: Build iOS Simulator app (and optionally upload to Appetize)
+        max_build_duration: 60
+        environment:
+          flutter: stable
+          # Optional: set APPETIZE_API_TOKEN in Codemagic UI if you want to upload
+          # the packaged app to Appetize.io during the workflow.
+        scripts:
+          - name: Checkout
+            script: echo "Using checked-out repo"
 
-      - name: Install Flutter dependencies
-        script: |
-          flutter pub get
+          - name: Install Flutter dependencies
+            script: |
+              flutter pub get
 
-      - name: Prepare iOS (CocoaPods)
-        script: |
           workflows:
             ios_simulator_build:
-              name: Build iOS Simulator app (and optionally upload to Appetize)
+              name: Build iOS Simulator app
               max_build_duration: 60
               environment:
                 flutter: stable
-                # Optional: set APPETIZE_API_TOKEN as an Environment Variable in the
-                # Codemagic UI (Settings -> Environment variables) if you want to
-                # upload the built app to Appetize.io during the workflow.
               scripts:
                 - name: Checkout
                   script: echo "Using checked-out repo"
@@ -37,22 +35,28 @@ workflows:
                 - name: Prepare iOS (CocoaPods)
                   script: |
                     set -e
-                    cd ios || exit 0
-                    pod install --repo-update || true
-                    cd ..
+                    if [ -d ios ]; then
+                      cd ios
+                      pod install --repo-update || pod install || true
+                      cd ..
+                    else
+                      echo "No ios directory found; skipping CocoaPods step"
+                    fi
 
                 - name: Build iOS for simulator
                   script: |
-                    flutter build ios --simulator --no-sound-null-safety
+                    flutter build ios --simulator --no-sound-null-safety --no-codesign
 
                 - name: Package Runner.app (zip)
                   script: |
+                    set -e
                     APP_DIR="build/ios/iphonesimulator/Runner.app"
                     if [ -d "$APP_DIR" ]; then
                       pushd $(dirname "$APP_DIR")
                       zip -r Runner.app.zip Runner.app
                       mv Runner.app.zip ../../..
                       popd
+                      echo "Packaged Runner.app.zip"
                     else
                       echo "Runner.app not found at $APP_DIR"
                       ls -la build/ios || true
@@ -61,21 +65,16 @@ workflows:
 
                 - name: (Optional) Upload to Appetize.io
                   script: |
-                    if [ -n "$APPETIZE_API_TOKEN" ]; then
-                      echo "Uploading to Appetize.io..."
-                      API_TOKEN="$APPETIZE_API_TOKEN"
-                      FILEPATH="Runner.app.zip"
-                      if [ -f "$FILEPATH" ]; then
-                        curl -X POST -H "Authorization: Bearer $API_TOKEN" -F "file=@$FILEPATH" "https://api.appetize.io/v1/apps" | tee appetize_response.json
-                        echo "Appetize response saved to appetize_response.json"
-                      else
-                        echo "Package $FILEPATH not found, skipping upload"
-                      fi
+                    if [ -n "$APPETIZE_API_TOKEN" ] && [ -f Runner.app.zip ]; then
+                      echo "Uploading Runner.app.zip to Appetize.io..."
+                      curl -X POST -H "Authorization: Bearer $APPETIZE_API_TOKEN" -F "file=@Runner.app.zip" "https://api.appetize.io/v1/apps" | tee appetize_response.json
+                      echo "Appetize response saved to appetize_response.json"
                     else
-                      echo "APPETIZE_API_TOKEN not set — skipping upload"
+                      echo "APPETIZE_API_TOKEN not set or Runner.app.zip missing — skipping Appetize upload"
                     fi
 
               artifacts:
                 - Runner.app.zip
 
               # Artifacts will be collected and shown in Codemagic UI
+
