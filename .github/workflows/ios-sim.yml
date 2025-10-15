@@ -1,0 +1,54 @@
+name: iOS Simulator smoke test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  ios-simulator:
+    runs-on: macos-latest
+    env:
+      LANG: en_US.UTF-8
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.6'
+
+      - name: Install CocoaPods (if needed)
+        run: |
+          sudo gem install cocoapods || true
+          pod --version || true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Boot iOS Simulator (iPhone 14)
+        run: |
+          xcrun simctl boot "iPhone 14" || true
+          open -a Simulator || true
+          xcrun simctl bootstatus booted -b
+
+      - name: Build iOS for simulator
+        run: flutter build ios --simulator --no-sound-null-safety
+
+      - name: Install, launch app and capture screenshot
+        run: |
+          APP_PATH=$(find build/ios -name Runner.app -print -quit)
+          echo "Runner app path: $APP_PATH"
+          xcrun simctl install booted "$APP_PATH"
+          # Replace the bundle id below if your appId is different
+          xcrun simctl launch booted com.example.flutter_application_1 || true
+          sleep 5
+          xcrun simctl io booted screenshot screenshot.png || true
+
+      - name: Upload screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-screenshot
+          path: screenshot.png
